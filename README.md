@@ -1,4 +1,4 @@
-<img width="977" height="635" alt="image" src="https://github.com/user-attachments/assets/4f6fcaea-0b05-4fc4-85b6-e98aa7983f06" /># 工业机器视觉分析图表软件 Demo（VisionDemo1）
+# 工业机器视觉分析图表软件 Demo（VisionDemo1）
 
 基于 **C# / .NET Framework 4.7.2 + WinForms + OpenCvSharp4** 的工业机器视觉分析演示程序。
 采用 **三层架构 + MVVM**，主界面是**三栏视觉工作台**（左：视觉工具箱 + 工具属性　中：流程画布　右：图像显示双页签），
@@ -377,7 +377,7 @@ VisionDemo1/
 - 换数据库：实现 `IProjectRepository / IRecordRepository / ISettingRepository`（如 SQLite）并在 `AppServices` 替换即可，上层无需改动。
 - 接工业相机：在 `ImageAnalysisViewModel.LoadImage` 前注入采集服务，替换图像来源。
 
-
+<img width="977" height="635" alt="image" src="https://github.com/user-attachments/assets/4f6fcaea-0b05-4fc4-85b6-e98aa7983f06" />
 <img width="1280" height="767" alt="屏幕截图 2026-12-27 144017" src="https://github.com/user-attachments/assets/4b6468e6-9242-4c51-a94f-d80e7098165b" />
 <img width="1280" height="743" alt="image" src="https://github.com/user-attachments/assets/b50c1d40-d831-4be4-9d9e-0fe33a0506f9" />
 <img width="521" height="608" alt="image" src="https://github.com/user-attachments/assets/7fceada4-fce7-4b5d-ad9b-15f095429479" />
