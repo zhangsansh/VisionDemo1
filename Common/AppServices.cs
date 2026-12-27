@@ -25,6 +25,9 @@ namespace VisionDemo1.Common
 
         public static IRecordService RecordService { get; private set; }
 
+        /// <summary>Job 业务：报告 / 统计 / 运行日志（QuickBuild 的 Job 层）。</summary>
+        public static IJobService JobService { get; private set; }
+
         public static IDialogService DialogService { get; set; }
 
         public static INavigationService Navigation { get; private set; }
@@ -51,6 +54,7 @@ namespace VisionDemo1.Common
             VisionService = new VisionAnalysisService();
             FlowService = new VisionFlowService();
             RecordService = new RecordService(RecordRepository);
+            JobService = new JobService(Log);
 
             Navigation = new NavigationService();
             Session = new VisionSession();

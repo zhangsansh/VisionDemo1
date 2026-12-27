@@ -102,6 +102,7 @@
     <Compile Include="Models\AnalysisResult.cs" />
     <Compile Include="Models\AppSetting.cs" />
     <Compile Include="Models\FlowModels.cs" />
+    <Compile Include="Models\JobModels.cs" />
     <Compile Include="Models\LogEntry.cs" />
     <Compile Include="Models\RoiRegion.cs" />
     <Compile Include="Models\VisionProject.cs" />
@@ -111,12 +112,14 @@
     <Compile Include="DAL\JsonRecordRepository.cs" />
     <Compile Include="DAL\JsonSettingRepository.cs" />
     <!-- ===== BLL：业务逻辑层 ===== -->
+    <Compile Include="BLL\JobService.cs" />
     <Compile Include="BLL\ProjectService.cs" />
     <Compile Include="BLL\RecordService.cs" />
     <Compile Include="BLL\VisionAnalysisService.cs" />
     <Compile Include="BLL\VisionFlowService.cs" />
     <!-- ===== ViewModels：MVVM 视图模型 ===== -->
     <Compile Include="ViewModels\ChartViewModel.cs" />
+    <Compile Include="ViewModels\ApplicationWizardViewModel.cs" />
     <Compile Include="ViewModels\FlowDesignViewModel.cs" />
     <Compile Include="ViewModels\ImageAnalysisViewModel.cs" />
     <Compile Include="ViewModels\LogViewModel.cs" />
@@ -177,6 +180,12 @@
     </Compile>
     <Compile Include="Views\Pages\VisionWorkbenchUC.Designer.cs">
       <DependentUpon>VisionWorkbenchUC.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Views\Pages\ApplicationWizardUC.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Views\Pages\ApplicationWizardUC.Designer.cs">
+      <DependentUpon>ApplicationWizardUC.cs</DependentUpon>
     </Compile>
     <Compile Include="Views\Pages\LogUC.cs">
       <SubType>UserControl</SubType>

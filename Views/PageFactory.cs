@@ -22,6 +22,8 @@ namespace VisionDemo1.Views
                     return new ImageAnalysisUC();
                 case PageKeys.Workbench:
                     return new VisionWorkbenchUC();
+                case PageKeys.Wizard:
+                    return new ApplicationWizardUC();
                 case PageKeys.FlowDesign:
                     return new FlowDesignUC();
                 case PageKeys.Charts:

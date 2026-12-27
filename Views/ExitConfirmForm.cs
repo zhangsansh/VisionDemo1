@@ -103,8 +103,8 @@ namespace VisionDemo1.Views
             };
 
             // RightToLeft：先添加的按钮显示在最右侧，因此“保存”为默认主按钮
-            buttons.Controls.Add(save);
             buttons.Controls.Add(cancel);
+            buttons.Controls.Add(save);
 
             Controls.Add(message);
             Controls.Add(buttons);

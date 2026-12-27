@@ -27,9 +27,21 @@ namespace VisionDemo1.Views.Pages
         private Panel imageViewHost;
         private Button btnTabResult;
         private Button btnTabSource;
+        private Label lblImageOwner;
         private int _imageTabIndex;
         private ImageViewer imageViewerSource;
         private Bitmap _sourceCopy;
+
+        // Job 状态栏（QuickBuild 风格：Job 名 / 运行模式 / 判定 / PASS·FAIL 计数 / 输出值）
+        private Panel panelJob;
+        private TextBox txtJobName;
+        private ComboBox cboRunMode;
+        private Label lblJobVerdict;
+        private Label lblJobStats;
+        private Label lblJobDetail;
+        private ListView listJobOutputs;
+        private Timer jobTimer;
+        private bool _continuousRunning;
 
         public VisionWorkbenchUC()
         {
@@ -38,12 +50,14 @@ namespace VisionDemo1.Views.Pages
             _vm = new FlowDesignViewModel();
 
             InitPalette();
+            BuildJobBar();
             BindEvents();
 
             flowCanvas.Flow = _vm.Flow;
             _structureSignature = ComputeSignature(_vm.Flow);
             RebuildPropertyPanel();
             UpdateSummary();
+            UpdateJobBar();
             lblStatus.Text = _vm.StatusText;
             if (_vm.PreviewImage != null)
             {
@@ -99,6 +113,20 @@ namespace VisionDemo1.Views.Pages
             Application.DoEvents();
             System.Threading.Thread.Sleep(120);
             Application.DoEvents();
+        }
+
+        /// <summary>供 uitest 使用：当前图像区标题栏文字（用来确认显示的是哪个工具的分析图）。</summary>
+        public string ImageTitleForTest
+        {
+            get
+            {
+                if (lblImageOwner != null && !string.IsNullOrWhiteSpace(lblImageOwner.Text))
+                {
+                    return lblImageOwner.Text;
+                }
+
+                return lblImageTitle == null ? string.Empty : lblImageTitle.Text;
+            }
         }
 
         /// <summary>右侧图像页签数量（固定 2：分析结果 / 原图）。</summary>
@@ -184,6 +212,19 @@ namespace VisionDemo1.Views.Pages
 
             btnTabResult = MakeImageTab("分析结果图", 0, 0);
             btnTabSource = MakeImageTab("原图", 1, 104);
+
+            // 页签右侧显示“当前看的是哪个工具的分析图”，点哪个工具就跟着变
+            lblImageOwner = new Label();
+            lblImageOwner.AutoSize = false;
+            lblImageOwner.Dock = DockStyle.Right;
+            lblImageOwner.Width = 300;
+            lblImageOwner.Padding = new Padding(0, 0, 10, 0);
+            lblImageOwner.TextAlign = ContentAlignment.MiddleRight;
+            lblImageOwner.BackColor = Color.White;
+            lblImageOwner.ForeColor = Color.FromArgb(88, 96, 108);
+            lblImageOwner.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+
+            tabBar.Controls.Add(lblImageOwner);
             tabBar.Controls.Add(btnTabSource);
             tabBar.Controls.Add(btnTabResult);
 
@@ -226,6 +267,38 @@ namespace VisionDemo1.Views.Pages
             return button;
         }
 
+        /// <summary>页签右侧的归属提示：明确写出“当前看的是哪个工具的分析图”。</summary>
+        private void RefreshImageOwnerLabel()
+        {
+            if (lblImageOwner == null)
+            {
+                return;
+            }
+
+            if (_imageTabIndex == 1)
+            {
+                lblImageOwner.Text = "原图：流程输入";
+                return;
+            }
+
+            string owner = _vm == null ? null : _vm.PreviewOwnerText;
+            lblImageOwner.Text = string.IsNullOrWhiteSpace(owner) ? "分析图：—" : "分析图：" + owner;
+        }
+
+        /// <summary>图像区标题：结果页显示“分析结果 · 当前是哪个工具的分析图”，原图页显示输入图。</summary>
+        private string BuildImageTitle()
+        {
+            if (_imageTabIndex == 1)
+            {
+                return "原图（右键：适应窗口 / 像素 / 拖动 / 移动 / 编辑）";
+            }
+
+            string owner = _vm == null ? null : _vm.PreviewOwnerText;
+            return string.IsNullOrWhiteSpace(owner)
+                ? "分析结果（右键：适应窗口 / 像素 / 拖动 / 移动 / 编辑）"
+                : "分析结果 · " + owner + "（右键：适应窗口 / 像素 / 拖动 / 编辑）";
+        }
+
         /// <summary>切换图像页签：0 = 结果图，1 = 原图（只显示其中一个 ImageViewer）。</summary>
         private void ApplyImageTab(int index)
         {
@@ -244,9 +317,8 @@ namespace VisionDemo1.Views.Pages
             btnTabResult.Font = new Font("Microsoft YaHei UI", 9F, source ? FontStyle.Regular : FontStyle.Bold);
             btnTabSource.Font = new Font("Microsoft YaHei UI", 9F, source ? FontStyle.Bold : FontStyle.Regular);
 
-            lblImageTitle.Text = source
-                ? "原图（右键：适应窗口 / 像素 / 拖动 / 移动 / 编辑）"
-                : "分析结果（右键：适应窗口 / 像素 / 拖动 / 移动 / 编辑）";
+            lblImageTitle.Text = BuildImageTitle();
+            RefreshImageOwnerLabel();
             lblPixel.Text = "像素：—";
 
             if (source)
@@ -305,6 +377,364 @@ namespace VisionDemo1.Views.Pages
             btnConnect.Text = on ? "连线中…" : "连线工具";
             btnConnect.BackColor = on ? Color.FromArgb(230, 120, 20) : SystemColors.Control;
             btnConnect.ForeColor = on ? Color.White : SystemColors.ControlText;
+        }
+
+        #endregion
+
+        #region Job 状态栏（QuickBuild 的 Job 面板）
+
+        /// <summary>
+        /// 在画布下方挂一条 Job 状态栏：Job 名称、运行模式、判定、PASS/FAIL 与合格率、输出值列表。
+        /// 对应 VisionPro QuickBuild 里“Job 状态 + Result 面板”的位置。
+        /// </summary>
+        private void BuildJobBar()
+        {
+            panelJob = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 162,
+                BackColor = Color.FromArgb(247, 248, 250),
+                Padding = new Padding(6, 4, 6, 4)
+            };
+
+            Panel top = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.Transparent };
+            Label tag = new Label
+            {
+                Text = "Job：",
+                AutoSize = true,
+                Location = new Point(2, 7),
+                Font = new Font("微软雅黑", 9F, FontStyle.Bold)
+            };
+            txtJobName = new TextBox
+            {
+                Location = new Point(46, 4),
+                Width = 120,
+                Font = new Font("微软雅黑", 9F)
+            };
+            Label modeTag = new Label
+            {
+                Text = "运行模式：",
+                AutoSize = true,
+                Location = new Point(176, 7),
+                Font = new Font("微软雅黑", 9F)
+            };
+            cboRunMode = new ComboBox
+            {
+                Location = new Point(252, 3),
+                Width = 100,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = new Font("微软雅黑", 9F)
+            };
+            cboRunMode.Items.AddRange(new object[] { "单次运行", "连续运行" });
+
+            Button btnResetJob = new Button
+            {
+                Text = "统计清零",
+                Location = new Point(364, 2),
+                Size = new Size(78, 26),
+                FlatStyle = FlatStyle.System,
+                Font = new Font("微软雅黑", 8.5F)
+            };
+            Button btnExport = new Button
+            {
+                Text = "导出报告",
+                Location = new Point(448, 2),
+                Size = new Size(78, 26),
+                FlatStyle = FlatStyle.System,
+                Font = new Font("微软雅黑", 8.5F)
+            };
+            lblJobStats = new Label
+            {
+                AutoSize = false,
+                Location = new Point(536, 7),
+                Size = new Size(260, 18),
+                Font = new Font("微软雅黑", 8.5F),
+                ForeColor = Color.FromArgb(70, 70, 70),
+                Text = "PASS 0 / FAIL 0 ｜ 合格率 0.0%"
+            };
+            lblJobVerdict = new Label
+            {
+                AutoSize = false,
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(806, 2),
+                Size = new Size(120, 24),
+                Font = new Font("微软雅黑", 12F, FontStyle.Bold),
+                ForeColor = Color.DimGray,
+                Text = "未运行"
+            };
+            lblJobDetail = new Label
+            {
+                AutoSize = false,
+                Location = new Point(6, 32),
+                Size = new Size(300, 16),
+                Font = new Font("微软雅黑", 8F),
+                ForeColor = Color.Gray,
+                Text = "运行 Job 后这里显示判定依据与输出值。"
+            };
+
+            top.Controls.Add(tag);
+            top.Controls.Add(txtJobName);
+            top.Controls.Add(modeTag);
+            top.Controls.Add(cboRunMode);
+            top.Controls.Add(btnResetJob);
+            top.Controls.Add(btnExport);
+            top.Controls.Add(lblJobStats);
+            top.Controls.Add(lblJobVerdict);
+
+            listJobOutputs = new ListView
+            {
+                Dock = DockStyle.Fill,
+                View = View.Details,
+                FullRowSelect = true,
+                GridLines = true,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                Font = new Font("微软雅黑", 8.5F),
+                BackColor = Color.White
+            };
+            listJobOutputs.Columns.Add("指标", 150);
+            listJobOutputs.Columns.Add("数值", 90, HorizontalAlignment.Right);
+            listJobOutputs.Columns.Add("单位", 60);
+            listJobOutputs.Columns.Add("来源工具", 120);
+            listJobOutputs.Columns.Add("键", 130);
+
+            panelJob.Controls.Add(listJobOutputs);
+            panelJob.Controls.Add(lblJobDetail);
+            panelJob.Controls.Add(top);
+            splitRight.Panel1.Controls.Add(panelJob);
+            splitRight.Panel1.Controls.SetChildIndex(panelJob, 0);
+
+            jobTimer = new Timer { Interval = 900 };
+            jobTimer.Tick += (s, e) =>
+            {
+                if (!_continuousRunning || _vm.IsBusy)
+                {
+                    return;
+                }
+
+                _vm.RunWholeProject();
+            };
+
+            txtJobName.Leave += (s, e) =>
+            {
+                if (_syncing)
+                {
+                    return;
+                }
+
+                if (_vm.JobName != txtJobName.Text)
+                {
+                    _vm.SetJobName(txtJobName.Text);
+                    UpdateJobBar();
+                }
+            };
+            txtJobName.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    if (!_syncing)
+                    {
+                        _vm.SetJobName(txtJobName.Text);
+                        UpdateJobBar();
+                    }
+
+                    flowCanvas.Focus();
+                }
+            };
+            cboRunMode.SelectedIndexChanged += (s, e) =>
+            {
+                if (_syncing)
+                {
+                    return;
+                }
+
+                JobRunMode mode = cboRunMode.SelectedIndex == 1 ? JobRunMode.Continuous : JobRunMode.Single;
+                _vm.SetRunMode(mode);
+                ApplyRunMode(mode);
+                UpdateJobBar();
+            };
+            btnResetJob.Click += (s, e) =>
+            {
+                StopContinuous("已停止连续运行。");
+                _vm.ResetJobCommand.Execute(null);
+                UpdateJobBar();
+            };
+            btnExport.Click += (s, e) =>
+            {
+                StopContinuous(null);
+                _vm.ExportJobCommand.Execute(null);
+            };
+            this.Disposed += (s, e) =>
+            {
+                if (jobTimer != null)
+                {
+                    jobTimer.Stop();
+                    jobTimer.Dispose();
+                    jobTimer = null;
+                }
+            };
+        }
+
+        /// <summary>按运行模式启停连续执行（连续模式下由计时器反复跑整个工程）。</summary>
+        private void ApplyRunMode(JobRunMode mode)
+        {
+            if (mode == JobRunMode.Continuous)
+            {
+                if (_vm.Flow == null || _vm.Flow.Nodes.Count == 0)
+                {
+                    lblStatus.Text = "连续运行需要画布上至少有一个节点。";
+                    return;
+                }
+
+                _continuousRunning = true;
+                if (jobTimer != null)
+                {
+                    jobTimer.Start();
+                }
+
+                lblStatus.Text = "Job 连续运行中（每 0.9 s 执行一次整个工程），切回“单次运行”即停止。";
+            }
+            else
+            {
+                StopContinuous(null);
+            }
+        }
+
+        private void StopContinuous(string statusText)
+        {
+            _continuousRunning = false;
+            if (jobTimer != null)
+            {
+                jobTimer.Stop();
+            }
+
+            if (!string.IsNullOrWhiteSpace(statusText))
+            {
+                lblStatus.Text = statusText;
+            }
+        }
+
+        /// <summary>把 ViewModel 的 Job 状态刷到状态栏（判定颜色 / 计数 / 输出值列表）。</summary>
+        private void UpdateJobBar()
+        {
+            if (panelJob == null)
+            {
+                return;
+            }
+
+            _syncing = true;
+            try
+            {
+                if (txtJobName.Text != _vm.JobName)
+                {
+                    txtJobName.Text = _vm.JobName;
+                }
+
+                int index = _vm.RunMode == JobRunMode.Continuous ? 1 : 0;
+                if (cboRunMode.SelectedIndex != index)
+                {
+                    cboRunMode.SelectedIndex = index;
+                }
+            }
+            finally
+            {
+                _syncing = false;
+            }
+
+            lblJobVerdict.Text = _vm.JobVerdictText;
+            lblJobVerdict.ForeColor = _vm.JobVerdict == JobVerdict.Pass
+                ? Color.FromArgb(20, 140, 70)
+                : (_vm.JobVerdict == JobVerdict.Fail ? Color.FromArgb(200, 50, 45) : Color.DimGray);
+            lblJobStats.Text = _vm.JobStatisticsText;
+            lblJobDetail.Text = _vm.JobVerdictDetail;
+
+            listJobOutputs.BeginUpdate();
+            try
+            {
+                listJobOutputs.Items.Clear();
+                foreach (JobValue value in _vm.JobOutputs)
+                {
+                    ListViewItem item = new ListViewItem(value.Label);
+                    item.SubItems.Add(value.ValueText);
+                    item.SubItems.Add(value.Unit ?? string.Empty);
+                    item.SubItems.Add(value.Source ?? string.Empty);
+                    item.SubItems.Add(value.Key);
+                    listJobOutputs.Items.Add(item);
+                }
+            }
+            finally
+            {
+                listJobOutputs.EndUpdate();
+            }
+        }
+
+        /// <summary>供自动化测试读取：Job 状态栏里的输出值行数。</summary>
+        public int JobBarOutputCount
+        {
+            get { return listJobOutputs == null ? 0 : listJobOutputs.Items.Count; }
+        }
+
+        /// <summary>供自动化测试读取：Job 状态栏的判定文字。</summary>
+        public string JobBarVerdictText
+        {
+            get { return lblJobVerdict == null ? string.Empty : lblJobVerdict.Text; }
+        }
+
+        /// <summary>供自动化测试读取：Job 运行模式下拉项。</summary>
+        public string[] JobRunModeOptions
+        {
+            get
+            {
+                if (cboRunMode == null)
+                {
+                    return new string[0];
+                }
+
+                List<string> items = new List<string>();
+                foreach (object item in cboRunMode.Items)
+                {
+                    items.Add(item == null ? string.Empty : item.ToString());
+                }
+
+                return items.ToArray();
+            }
+        }
+
+        /// <summary>供自动化测试：切换运行模式（0 单次 / 1 连续），与用户下拉选择同一路径。</summary>
+        public void SelectJobRunModeForTest(int index)
+        {
+            if (cboRunMode != null && index >= 0 && index < cboRunMode.Items.Count)
+            {
+                cboRunMode.SelectedIndex = index;
+            }
+        }
+
+        /// <summary>供自动化测试：直接点一次 Job（不依赖按钮坐标）。</summary>
+        public void RunJobForTest()
+        {
+            _vm.RunWholeProject();
+            UpdateJobBar();
+            UpdateSummary();
+        }
+
+        #endregion
+
+        #region 工具树（左侧工具箱）
+
+        /// <summary>工具箱里“分组标题”的占位项（不是可拖拽的工具）。</summary>
+        private sealed class PaletteHeader
+        {
+            public PaletteHeader(string title)
+            {
+                Title = title;
+            }
+
+            public string Title { get; private set; }
+
+            public override string ToString()
+            {
+                return Title;
+            }
         }
 
         private void BindEvents()
@@ -378,6 +808,12 @@ namespace VisionDemo1.Views.Pages
                     break;
                 case "PreviewImage":
                     imageViewer.SetImage(_vm.PreviewImage);
+                    lblImageTitle.Text = BuildImageTitle();
+                    RefreshImageOwnerLabel();
+                    break;
+                case "PreviewOwnerText":
+                    lblImageTitle.Text = BuildImageTitle();
+                    RefreshImageOwnerLabel();
                     break;
                 case "SourcePreviewImage":
                     UpdateSourceView();
@@ -413,6 +849,7 @@ namespace VisionDemo1.Views.Pages
         private void UpdateSummary()
         {
             lblSummary.Text = _vm.FlowSummary + (AppServices.Session.IsDirty ? " · 未保存" : string.Empty);
+            UpdateJobBar();
         }
 
         private static string ComputeSignature(VisionFlow flow)
@@ -443,25 +880,61 @@ namespace VisionDemo1.Views.Pages
 
         private void InitPalette()
         {
-            foreach (FlowNodeType type in FlowCatalog.AllTypes)
+            // QuickBuild 风格工具树：按“图像输入 / 检测工具 / 结果判定”分组，组标题不可拖动
+            foreach (string groupId in FlowCatalog.GroupOrder)
             {
-                lstPalette.Items.Add(type);
+                bool hasChild = false;
+                foreach (FlowNodeType candidate in FlowCatalog.AllTypes)
+                {
+                    hasChild |= FlowCatalog.GetDefaultGroupId(candidate) == groupId;
+                }
+
+                if (!hasChild)
+                {
+                    continue;
+                }
+
+                lstPalette.Items.Add(new PaletteHeader(JobGroupKeys.GetName(groupId)));
+                foreach (FlowNodeType type in FlowCatalog.AllTypes)
+                {
+                    if (FlowCatalog.GetDefaultGroupId(type) == groupId)
+                    {
+                        lstPalette.Items.Add(type);
+                    }
+                }
             }
 
-            lstPalette.ItemHeight = 44;
+            lstPalette.DrawMode = DrawMode.OwnerDrawVariable;
+            lstPalette.MeasureItem += (s, e) =>
+            {
+                if (e.Index < 0 || e.Index >= lstPalette.Items.Count)
+                {
+                    e.ItemHeight = 44;
+                    return;
+                }
+
+                e.ItemHeight = lstPalette.Items[e.Index] is PaletteHeader ? 28 : 44;
+            };
             lstPalette.DrawItem += DrawPaletteItem;
             lstPalette.MouseDown += (s, e) =>
             {
                 int index = lstPalette.IndexFromPoint(e.Location);
-                if (index >= 0)
-                {
-                    lstPalette.SelectedIndex = index;
-                    _dragStart = e.Location;
-                }
-                else
+                if (index < 0)
                 {
                     _dragStart = Point.Empty;
+                    return;
                 }
+
+                if (lstPalette.Items[index] is PaletteHeader)
+                {
+                    // 组标题不参与选择与拖拽
+                    lstPalette.ClearSelected();
+                    _dragStart = Point.Empty;
+                    return;
+                }
+
+                lstPalette.SelectedIndex = index;
+                _dragStart = e.Location;
             };
             lstPalette.MouseMove += (s, e) =>
             {
@@ -488,7 +961,7 @@ namespace VisionDemo1.Views.Pages
             lstPalette.MouseDoubleClick += (s, e) =>
             {
                 int index = lstPalette.IndexFromPoint(e.Location);
-                if (index < 0)
+                if (index < 0 || lstPalette.Items[index] is PaletteHeader)
                 {
                     return;
                 }
@@ -497,6 +970,61 @@ namespace VisionDemo1.Views.Pages
                 Point center = new Point(flowCanvas.ClientSize.Width / 2, flowCanvas.ClientSize.Height / 3);
                 AddPaletteNode(type, center);
             };
+        }
+
+        /// <summary>工具箱里可拖拽的工具项数量（不含分组标题）。</summary>
+        public int PaletteToolCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (object item in lstPalette.Items)
+                {
+                    if (item is FlowNodeType)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+
+        /// <summary>工具箱分组标题数量（QuickBuild 工具树的分组）。</summary>
+        public int PaletteGroupCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (object item in lstPalette.Items)
+                {
+                    if (item is PaletteHeader)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+
+        /// <summary>取工具箱里的分组标题文本（顺序与界面一致）。</summary>
+        public string[] PaletteGroupTitles
+        {
+            get
+            {
+                List<string> titles = new List<string>();
+                foreach (object item in lstPalette.Items)
+                {
+                    PaletteHeader header = item as PaletteHeader;
+                    if (header != null)
+                    {
+                        titles.Add(header.Title);
+                    }
+                }
+
+                return titles.ToArray();
+            }
         }
 
         /// <summary>
@@ -541,6 +1069,30 @@ namespace VisionDemo1.Views.Pages
             e.DrawBackground();
             if (e.Index < 0 || e.Index >= lstPalette.Items.Count)
             {
+                return;
+            }
+
+            // 分组标题：浅灰底 + 加粗小字，形态与 QuickBuild 工具树的分组行一致
+            PaletteHeader header = lstPalette.Items[e.Index] as PaletteHeader;
+            if (header != null)
+            {
+                using (SolidBrush headerBack = new SolidBrush(Color.FromArgb(234, 237, 242)))
+                {
+                    e.Graphics.FillRectangle(headerBack, e.Bounds);
+                }
+
+                using (Font font = new Font("Microsoft YaHei UI", 8F, FontStyle.Bold))
+                using (SolidBrush brush = new SolidBrush(Color.FromArgb(90, 96, 108)))
+                {
+                    e.Graphics.DrawString(header.Title, font, brush,
+                        new PointF(e.Bounds.X + 8, e.Bounds.Y + 6));
+                }
+
+                using (Pen line = new Pen(Color.FromArgb(214, 218, 226)))
+                {
+                    e.Graphics.DrawLine(line, e.Bounds.X + 8, e.Bounds.Bottom - 1, e.Bounds.Right - 8, e.Bounds.Bottom - 1);
+                }
+
                 return;
             }
 
@@ -629,6 +1181,17 @@ namespace VisionDemo1.Views.Pages
             {
                 AddCell(table, ref row, MakeLabel(_vm.SelectedHint, 8.5F, FontStyle.Regular, Color.DimGray, 34));
 
+                // 工具在 Job 里的位置 + 端子（VisionPro：每个 Tool 的 Inputs / Outputs）
+                Label groupLabel = MakeLabel(_vm.SelectedGroupText, 8F, FontStyle.Regular,
+                    Color.FromArgb(30, 90, 150), 18);
+                groupLabel.Name = "lblPropGroup";
+                AddCell(table, ref row, groupLabel);
+
+                Label terminalLabel = MakeLabel("端子  " + _vm.SelectedTerminalsText, 8F, FontStyle.Regular,
+                    Color.Gray, 34);
+                terminalLabel.Name = "lblPropTerminals";
+                AddCell(table, ref row, terminalLabel);
+
                 // 图像源：可直接选择流程使用的图像（随工程保存，执行时优先使用）
                 if (node.Type == FlowNodeType.ImageSource)
                 {
@@ -644,6 +1207,21 @@ namespace VisionDemo1.Views.Pages
                         MakeButton("用工程图像", (s, e) => UseProjectImage(capturedSource))));
                 }
 
+                // 模板匹配：可指定模板图（随工程保存），不指定则用输入图像中央区域
+                if (node.Type == FlowNodeType.Pattern)
+                {
+                    AddCell(table, ref row, MakeLabel("模板图像", 9F, FontStyle.Bold, Color.FromArgb(60, 64, 72), 22));
+                    Label templateLabel = MakeLabel(_vm.SelectedTemplateText, 8.5F, FontStyle.Regular,
+                        Color.FromArgb(30, 90, 150), 34);
+                    templateLabel.Name = "lblTemplateImage";
+                    AddCell(table, ref row, templateLabel);
+
+                    FlowNode capturedPattern = node;
+                    AddCell(table, ref row, MakeButtonPair(
+                        MakeButton("选择模板…", (s, e) => ChooseTemplateImage(capturedPattern)),
+                        MakeButton("用中央区域", (s, e) => UseCenterTemplate(capturedPattern))));
+                }
+
                 AddCell(table, ref row, MakeLabel("参数设置（单位 / 说明见标签）", 9F, FontStyle.Bold, Color.FromArgb(60, 64, 72), 22));
 
                 foreach (NodeParameterSpec spec in FlowCatalog.GetParameterSpecs(node.Type))
@@ -653,10 +1231,23 @@ namespace VisionDemo1.Views.Pages
                         AddCell(table, ref row, MakeLabel(spec.Label + UnitText(spec), 8.5F, FontStyle.Regular, Color.FromArgb(55, 58, 65), 18));
                         AddCell(table, ref row, MakeNumericEditor(node, spec));
                     }
+                    else if (spec.Kind == NodeParameterKind.Choice)
+                    {
+                        AddCell(table, ref row, MakeLabel(spec.Label, 8.5F, FontStyle.Regular, Color.FromArgb(55, 58, 65), 18));
+                        AddCell(table, ref row, MakeChoiceEditor(node, spec));
+                    }
                     else
                     {
                         AddCell(table, ref row, MakeCheckEditor(node, spec));
                     }
+                }
+
+                // 结果判定节点：把规则翻译成一句人话，避免只看下拉框猜含义
+                if (node.Type == FlowNodeType.Result)
+                {
+                    JobRule rule = node.GetRule();
+                    AddCell(table, ref row, MakeLabel("当前判定规则：" + (rule == null ? "未配置" : rule.Describe()),
+                        8.5F, FontStyle.Bold, Color.FromArgb(150, 60, 30), 34));
                 }
 
                 AddCell(table, ref row, MakeLabel("运行状态", 9F, FontStyle.Bold, Color.FromArgb(60, 64, 72), 22));
@@ -793,6 +1384,68 @@ namespace VisionDemo1.Views.Pages
             UpdateSummary();
         }
 
+        /// <summary>模板匹配节点：选择一张模板图（写入 Texts[TemplatePath]，随工程保存）。</summary>
+        private void ChooseTemplateImage(FlowNode node)
+        {
+            if (node == null)
+            {
+                return;
+            }
+
+            string initial = null;
+            try
+            {
+                string current = node.GetText(FlowParamKeys.TemplatePath);
+                if (!string.IsNullOrWhiteSpace(current))
+                {
+                    initial = Path.GetDirectoryName(current);
+                }
+
+                if (string.IsNullOrWhiteSpace(initial) && AppServices.Session.CurrentProject != null)
+                {
+                    string projectImage = AppServices.Session.CurrentProject.ImagePath;
+                    if (!string.IsNullOrWhiteSpace(projectImage))
+                    {
+                        initial = Path.GetDirectoryName(projectImage);
+                    }
+                }
+            }
+            catch (ArgumentException)
+            {
+                initial = null;
+            }
+
+            if (string.IsNullOrWhiteSpace(initial) || !Directory.Exists(initial))
+            {
+                initial = AppPaths.DataDirectory;
+            }
+
+            string path = AppServices.DialogService.OpenFile("选择模板匹配使用的模板图", AppPaths.ImageFilter, initial);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+
+            _vm.SetTemplateImage(node, path);
+            RebuildPropertyPanel();
+            flowCanvas.Invalidate();
+            UpdateSummary();
+        }
+
+        /// <summary>模板匹配节点：撤消模板文件，执行时用输入图像中央区域自动取模板。</summary>
+        private void UseCenterTemplate(FlowNode node)
+        {
+            if (node == null)
+            {
+                return;
+            }
+
+            _vm.SetTemplateImage(node, null);
+            RebuildPropertyPanel();
+            flowCanvas.Invalidate();
+            UpdateSummary();
+        }
+
         /// <summary>图像源节点：撤消自选图像，回到工程配置的检测图像。</summary>
         private void UseProjectImage(FlowNode node)
         {
@@ -916,6 +1569,52 @@ namespace VisionDemo1.Views.Pages
             return editor;
         }
 
+        /// <summary>枚举型参数编辑器（下拉框）：例如结果判定节点的指标 / 运算符。</summary>
+        private ComboBox MakeChoiceEditor(FlowNode node, NodeParameterSpec spec)
+        {
+            ComboBox editor = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Height = 26,
+                Margin = new Padding(0, 2, 0, 4)
+            };
+            editor.Items.AddRange(spec.Options);
+            string current = node.GetText(spec.Key);
+            int index = editor.Items.IndexOf(current);
+            editor.SelectedIndex = index < 0 && editor.Items.Count > 0 ? 0 : index;
+
+            editor.SelectedIndexChanged += (s, e) =>
+            {
+                if (_syncing || editor.SelectedIndex < 0)
+                {
+                    return;
+                }
+
+                _syncing = true;
+                try
+                {
+                    _vm.SetNodeText(node, spec.Key, editor.SelectedItem == null ? string.Empty : editor.SelectedItem.ToString());
+                }
+                finally
+                {
+                    _syncing = false;
+                }
+
+                UpdateStatusLabels();
+                flowCanvas.Invalidate();
+                UpdateSummary();
+
+                // 判定规则变了：面板上那句“当前判定规则”要跟着更新
+                if (node.Type == FlowNodeType.Result)
+                {
+                    RebuildPropertyPanel();
+                }
+            };
+
+            return editor;
+        }
+
         private void ResetNodeParameters(FlowNode node)
         {
             if (node == null)
@@ -931,6 +1630,10 @@ namespace VisionDemo1.Views.Pages
                     if (spec.Kind == NodeParameterKind.Number)
                     {
                         _vm.SetNodeNumber(node, spec.Key, spec.DefaultNumber);
+                    }
+                    else if (spec.Kind == NodeParameterKind.Choice)
+                    {
+                        _vm.SetNodeText(node, spec.Key, spec.DefaultText);
                     }
                     else
                     {
@@ -1021,6 +1724,7 @@ namespace VisionDemo1.Views.Pages
             flowCanvas.Invalidate();
             RebuildPropertyPanel();
             UpdateSummary();
+            UpdateJobBar();
             lblStatus.Text = _vm.StatusText;
 
             // 运行完直接回到结果图页签

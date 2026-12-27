@@ -8,6 +8,7 @@ using VisionDemo1.Common;
 using VisionDemo1.Models;
 using VisionDemo1.Views;
 using VisionDemo1.Views.Controls;
+using VisionDemo1.Views.Pages;
 using VisionDemo1.Views.Services;
 
 namespace VisionDemo1
@@ -189,6 +190,47 @@ namespace VisionDemo1
                     }
 
                     SaveShot(form, "uitest_workbench.png", lines);
+
+                    // 每个工具的分析图相互独立：依次点开各检测工具，右侧应各自显示本工具缓存的那张图
+                    try
+                    {
+                        FlowNodeType[] detectTypes =
+                        {
+                            FlowNodeType.Count, FlowNodeType.Defect, FlowNodeType.Dimension,
+                            FlowNodeType.Locate, FlowNodeType.Recognize
+                        };
+                        List<string> hashes = new List<string>();
+                        List<string> titles = new List<string>();
+                        foreach (FlowNodeType type in detectTypes)
+                        {
+                            if (!form.Workbench.SelectNodeForTest(type))
+                            {
+                                continue;
+                            }
+
+                            Application.DoEvents();
+                            hashes.Add(ImageHash(form.Workbench.ViewModel.PreviewImage));
+                            titles.Add(form.Workbench.ImageTitleForTest);
+                        }
+
+                        bool distinct = hashes.Count == detectTypes.Length &&
+                                        new HashSet<string>(hashes).Count == detectTypes.Length;
+                        bool titled = titles.Count > 0 && titles.TrueForAll(t => t.Contains("工具"));
+                        if (!distinct || !titled)
+                        {
+                            exitCode = 2;
+                        }
+
+                        lines.Add(string.Format("[{0}] 每工具分析图独立：{1} / {2} 张互不相同 ｜ 标题“{3}”",
+                            distinct && titled ? "PASS" : "FAIL", new HashSet<string>(hashes).Count, detectTypes.Length,
+                            titles.Count > 0 ? titles[0] : "-"));
+                        SaveShot(form, "uitest_workbench_toolimage.png", lines);
+                    }
+                    catch (Exception ex)
+                    {
+                        exitCode = 2;
+                        lines.Add("[FAIL] 分析图独立性检查异常：" + ex.Message);
+                    }
 
                     // 选中一个节点：属性面板应显示参数 / 状态 / 结果，右侧显示该节点结果图
                     try
@@ -573,16 +615,98 @@ namespace VisionDemo1
                         lines.Add("[FAIL] 图像右键菜单检查异常：" + ex.Message);
                     }
 
+                    // Job 状态栏（QuickBuild 的 Job 面板）+ 工具树分组
+                    try
+                    {
+                        VisionWorkbenchUC wb = form.Workbench;
+                        wb.RunJobForTest();
+                        Application.DoEvents();
+                        bool jobOk = wb.JobBarVerdictText == "PASS" && wb.JobBarOutputCount > 0;
+                        if (!jobOk)
+                        {
+                            exitCode = 2;
+                        }
+
+                        lines.Add(string.Format("[{0}] Job 状态栏：判定 {1} ｜ 输出值 {2} 行",
+                            jobOk ? "PASS" : "FAIL", wb.JobBarVerdictText, wb.JobBarOutputCount));
+                        SaveShot(form, "uitest_workbench_job.png", lines);
+
+                        string[] modeOptions = wb.JobRunModeOptions;
+                        bool modeOk = modeOptions.Length == 2 && modeOptions[0] == "单次运行" && modeOptions[1] == "连续运行";
+                        bool groupOk = wb.PaletteGroupCount == 4 && wb.PaletteToolCount == 13;
+                        if (!modeOk || !groupOk)
+                        {
+                            exitCode = 2;
+                        }
+
+                        lines.Add(string.Format("[{0}] 工具箱分组：{1} 组 / {2} 个工具 ｜ 运行模式：{3}",
+                            groupOk && modeOk ? "PASS" : "FAIL", wb.PaletteGroupCount, wb.PaletteToolCount,
+                            string.Join("/", modeOptions)));
+                    }
+                    catch (Exception ex)
+                    {
+                        exitCode = 2;
+                        lines.Add("[FAIL] Job 状态栏检查异常：" + ex.Message);
+                    }
+
+                    // 应用向导（Application Wizard）：能打开、能按步骤前进、能生成流程
+                    try
+                    {
+                        PageDialogForm wizardDialog = form.ShowPageDialog(PageKeys.Wizard);
+                        Application.DoEvents();
+                        ApplicationWizardUC wizardPage = wizardDialog == null ? null : wizardDialog.Page as ApplicationWizardUC;
+                        bool wizardOk = wizardPage != null && wizardPage.ViewModel.StepCount == 6;
+                        if (wizardOk)
+                        {
+                            VisionProject current = AppServices.Session.CurrentProject;
+                            string image = current == null ? string.Empty : current.ImagePath;
+                            if (!string.IsNullOrWhiteSpace(image) && System.IO.File.Exists(image))
+                            {
+                                wizardPage.ViewModel.ImagePath = image;
+                                wizardPage.AdvanceToStepForTest(2);
+                                Application.DoEvents();
+                                wizardOk = wizardPage.ViewModel.CurrentStep == 2 &&
+                                    wizardPage.ViewModel.Parameters.Count > 0;
+                            }
+
+                            SaveShot(wizardDialog, "uitest_wizard.png", lines);
+                        }
+
+                        if (!wizardOk)
+                        {
+                            exitCode = 2;
+                        }
+
+                        lines.Add(string.Format("[{0}] 应用向导：步骤 {1} ｜ 当前 {2} ｜ 参数 {3} 行",
+                            wizardOk ? "PASS" : "FAIL",
+                            wizardPage == null ? 0 : wizardPage.ViewModel.StepCount,
+                            wizardPage == null ? -1 : wizardPage.ViewModel.CurrentStep,
+                            wizardPage == null ? 0 : wizardPage.ViewModel.Parameters.Count));
+
+                        if (wizardDialog != null && !wizardDialog.IsDisposed)
+                        {
+                            wizardDialog.Close();
+                            wizardDialog.Dispose();
+                            Application.DoEvents();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        exitCode = 2;
+                        lines.Add("[FAIL] 应用向导检查异常：" + ex.Message);
+                    }
+
                     // 顶部按钮 → 弹窗页面
                     string[] pageKeys =
                     {
                         PageKeys.ImageAnalysis, PageKeys.Charts, PageKeys.Records, PageKeys.Logs,
-                        PageKeys.ProjectList, PageKeys.ProjectProperty, PageKeys.AlgorithmSetting
+                        PageKeys.ProjectList, PageKeys.ProjectProperty, PageKeys.AlgorithmSetting,
+                        PageKeys.Wizard
                     };
                     string[] files =
                     {
                         "uitest_analysis.png", "uitest_charts.png", "uitest_records.png", "uitest_logs.png",
-                        "uitest_projects.png", "uitest_property.png", "uitest_setting.png"
+                        "uitest_projects.png", "uitest_property.png", "uitest_setting.png", "uitest_wizard_page.png"
                     };
 
                     for (int i = 0; i < pageKeys.Length; i++)
@@ -689,6 +813,28 @@ namespace VisionDemo1
         }
 
         /// <summary>递归收集按钮文案（用于校验弹窗按钮）。</summary>
+        /// <summary>把位图转成内容摘要，用来判断两张分析图是否同一张（测试专用）。</summary>
+        private static string ImageHash(Image image)
+        {
+            if (image == null)
+            {
+                return "null";
+            }
+
+            using (MemoryStream stream = new MemoryStream())
+            {
+                image.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                byte[] bytes = stream.ToArray();
+                uint hash = 2166136261;
+                foreach (byte b in bytes)
+                {
+                    hash = (hash ^ b) * 16777619;
+                }
+
+                return bytes.Length + ":" + hash.ToString("X8");
+            }
+        }
+
         private static void CollectButtonTexts(Control root, List<string> texts)
         {
             foreach (Control child in root.Controls)

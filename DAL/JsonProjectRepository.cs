@@ -59,6 +59,11 @@ namespace VisionDemo1.DAL
                 project.Parameter = new AlgorithmParameter();
             }
 
+            if (project.Job == null)
+            {
+                project.Job = new JobSetting();
+            }
+
             if (project.Rois == null)
             {
                 project.Rois = new List<RoiRegion>();
@@ -80,6 +85,9 @@ namespace VisionDemo1.DAL
                 {
                     project.Flow.Links = new List<FlowLink>();
                 }
+
+                // 旧工程：补工具组、给节点补 GroupId、给结果判定节点补默认规则
+                project.Flow.NormalizeGroups();
             }
 
             if (string.IsNullOrWhiteSpace(project.Id))

@@ -38,6 +38,7 @@ namespace VisionDemo1.ViewModels
         private readonly IDialogService _dialog;
         private readonly ILogService _log;
         private readonly VisionSession _session;
+        private readonly IJobService _jobService;
 
         private readonly Dictionary<string, Bitmap> _stepImages = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Bitmap> _nodeImages = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
@@ -45,10 +46,12 @@ namespace VisionDemo1.ViewModels
         private Bitmap _previewImage;
         private Bitmap _sourceImage;
         private Bitmap _finalImage;
+        private string _previewOwnerText = "工程原图";
         private Bitmap _sourcePreviewState;
         private FlowNode _selectedNode;
-        private string _statusText = "从左侧“视觉工具”把节点拖到中间画布，拖动节点右侧圆点连线，然后点击“执行流程”。";
+        private string _statusText = "从左侧“视觉工具”把节点拖到中间画布，拖动节点右侧圆点连线，然后点击“运行整个工程”。";
         private bool _isBusy;
+        private JobReport _jobReport;
 
         public FlowDesignViewModel()
         {
@@ -57,13 +60,17 @@ namespace VisionDemo1.ViewModels
             _dialog = AppServices.DialogService;
             _log = AppServices.Log;
             _session = AppServices.Session;
+            _jobService = AppServices.JobService;
 
             Steps = new BindingList<FlowStepItem>();
+            JobOutputs = new BindingList<JobValue>();
 
             ExecuteCommand = new RelayCommand(Execute);
             SaveCommand = new RelayCommand(SaveProject);
             ResetDemoCommand = new RelayCommand(ResetDemoFlow);
             ClearCommand = new RelayCommand(ClearFlow);
+            ResetJobCommand = new RelayCommand(ResetJobStatistics);
+            ExportJobCommand = new RelayCommand(ExportJobReport);
 
             _session.ProjectChanged += (s, e) => SyncFromProject();
             SyncFromProject();
@@ -78,6 +85,192 @@ namespace VisionDemo1.ViewModels
         public ICommand ResetDemoCommand { get; private set; }
 
         public ICommand ClearCommand { get; private set; }
+
+        /// <summary>Job 统计清零（不影响工程与流程）。</summary>
+        public ICommand ResetJobCommand { get; private set; }
+
+        /// <summary>导出最近一次 Job 报告。</summary>
+        public ICommand ExportJobCommand { get; private set; }
+
+        #region Job 状态（QuickBuild 的 Job 面板）
+
+        /// <summary>最近一次 Job 汇总出来的输出值（键 / 名称 / 数值 / 单位 / 来源工具）。</summary>
+        public BindingList<JobValue> JobOutputs { get; private set; }
+
+        public JobReport LastJobReport
+        {
+            get { return _jobReport; }
+        }
+
+        public string JobName
+        {
+            get
+            {
+                VisionProject project = _session.CurrentProject;
+                return project == null || project.Job == null || string.IsNullOrWhiteSpace(project.Job.Name)
+                    ? "Job1"
+                    : project.Job.Name;
+            }
+        }
+
+        public JobRunMode RunMode
+        {
+            get
+            {
+                VisionProject project = _session.CurrentProject;
+                return project == null || project.Job == null ? JobRunMode.Single : project.Job.RunMode;
+            }
+        }
+
+        public string RunModeText
+        {
+            get { return RunMode == JobRunMode.Continuous ? "连续运行" : "单次运行"; }
+        }
+
+        /// <summary>连续运行中（界面用它决定是否起计时器重复执行）。</summary>
+        public bool IsContinuous
+        {
+            get { return RunMode == JobRunMode.Continuous; }
+        }
+
+        public JobVerdict JobVerdict
+        {
+            get { return _jobService.Statistics.LastVerdict; }
+        }
+
+        public string JobVerdictText
+        {
+            get
+            {
+                JobVerdict verdict = _jobService.Statistics.LastVerdict;
+                if (verdict == JobVerdict.Pass)
+                {
+                    return "PASS";
+                }
+
+                return verdict == JobVerdict.Fail ? "FAIL" : "未运行";
+            }
+        }
+
+        public string JobStatisticsText
+        {
+            get
+            {
+                JobStatistics stats = _jobService.Statistics;
+                return string.Format("PASS {0} / FAIL {1} ｜ 合格率 {2:F1}%", stats.PassCount, stats.FailCount, stats.PassRate);
+            }
+        }
+
+        public string JobVerdictDetail
+        {
+            get
+            {
+                return _jobReport == null
+                    ? "运行 Job 后这里显示判定依据与输出值。"
+                    : (_jobReport.Verdict == JobVerdict.Fail && _jobReport.FailedSteps.Count > 0
+                        ? "失败步骤：" + string.Join("；", _jobReport.FailedSteps.ToArray())
+                        : "输出 " + _jobReport.Values.Count + " 项，耗时 " + _jobReport.ElapsedMs + " ms");
+            }
+        }
+
+        /// <summary>切换 Job 运行模式（写入工程并标记未保存）。</summary>
+        public void SetRunMode(JobRunMode mode)
+        {
+            VisionProject project = _session.CurrentProject;
+            if (project == null)
+            {
+                return;
+            }
+
+            if (project.Job == null)
+            {
+                project.Job = new JobSetting();
+            }
+
+            project.Job.RunMode = mode;
+            _session.IsDirty = true;
+            OnPropertyChanged("RunMode", "RunModeText", "IsContinuous");
+            StatusText = mode == JobRunMode.Continuous
+                ? "Job 已切换为连续运行：点“运行整个工程”后按固定间隔反复执行，再点一次停止。"
+                : "Job 已切换为单次运行。";
+        }
+
+        /// <summary>修改 Job 名称（随工程保存）。</summary>
+        public void SetJobName(string name)
+        {
+            VisionProject project = _session.CurrentProject;
+            if (project == null || string.IsNullOrWhiteSpace(name))
+            {
+                return;
+            }
+
+            if (project.Job == null)
+            {
+                project.Job = new JobSetting();
+            }
+
+            project.Job.Name = name.Trim();
+            _session.IsDirty = true;
+            OnPropertyChanged("JobName");
+        }
+
+        private void RefreshJobState()
+        {
+            JobStatistics stats = _jobService.Statistics;
+            OnPropertyChanged("JobVerdict", "JobVerdictText", "JobStatisticsText", "JobVerdictDetail",
+                "JobName", "RunMode", "RunModeText", "IsContinuous");
+        }
+
+        private void ResetJobStatistics()
+        {
+            _jobService.ResetStatistics();
+            _jobReport = null;
+            JobOutputs.RaiseListChangedEvents = false;
+            JobOutputs.Clear();
+            JobOutputs.RaiseListChangedEvents = true;
+            JobOutputs.ResetBindings();
+            RefreshJobState();
+            StatusText = "Job 统计已清零（PASS / FAIL 计数与合格率）。";
+        }
+
+        private void ExportJobReport()
+        {
+            if (_jobReport == null)
+            {
+                _dialog.ShowWarning("还没有 Job 报告：请先运行一次整个工程。");
+                return;
+            }
+
+            string defaultName = AppPaths.ToSafeFileName(JobName) + "_" + _jobReport.RunTime.ToString("yyyyMMdd_HHmmss") + ".txt";
+            string path = _dialog.SaveFile("导出 Job 运行报告", "文本报告 (*.txt)|*.txt|CSV (*.csv)|*.csv",
+                defaultName, AppPaths.DataDirectory);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+
+            try
+            {
+                if (path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                {
+                    System.IO.File.WriteAllText(path, _jobReport.ToCsv(), System.Text.Encoding.UTF8);
+                }
+                else
+                {
+                    _jobService.ExportReport(_jobReport, path);
+                }
+
+                StatusText = "Job 报告已导出：" + path;
+                _dialog.ShowInfo("Job 报告已导出：\r\n" + path);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("导出 Job 报告失败", ex);
+                _dialog.ShowError("导出 Job 报告失败：" + ex.Message);
+            }
+        }
+
+        #endregion
 
         public VisionFlow Flow
         {
@@ -115,6 +308,15 @@ namespace VisionDemo1.ViewModels
         {
             get { return _previewImage; }
             private set { SetProperty(ref _previewImage, value); }
+        }
+
+        /// <summary>
+        /// 右侧“分析结果”当前显示的是谁的分析图：选中的工具名，或“流程最后一步 / 工程原图”。
+        /// 供图像区标题栏显示，让用户一眼确认点开的工具对应哪张图。
+        /// </summary>
+        public string PreviewOwnerText
+        {
+            get { return _previewOwnerText; }
         }
 
         /// <summary>
@@ -269,7 +471,8 @@ namespace VisionDemo1.ViewModels
             _selectedNode = node;
             RefreshPreview();
             OnPropertyChanged("SelectedTitle", "SelectedHint", "SelectedStateText", "SelectedResultText",
-                "SelectedFlowNeighbors", "SelectedSourceImageText");
+                "SelectedFlowNeighbors", "SelectedSourceImageText", "SelectedTemplateText", "SelectedTerminalsText",
+                "SelectedGroupText");
             if (node != null)
             {
                 StatusText = string.Format("已选中“{0}”：{1}", node.Title, SelectedStateText);
@@ -300,8 +503,47 @@ namespace VisionDemo1.ViewModels
             AfterNodeEdited(node);
         }
 
-        /// <summary>
-        /// 图像源节点“选择图像”：<paramref name="path"/> 为空表示撤消，回到工程配置的图像。
+        /// <summary>修改枚举型参数（属性面板 ComboBox 调用，例如判定指标 / 运算符）。</summary>
+        public void SetNodeText(FlowNode node, string key, string value)
+        {
+            if (node == null)
+            {
+                return;
+            }
+
+            node.SetText(key, value);
+            AfterNodeEdited(node);
+        }
+
+        /// <summary>选中节点的端子摘要（输入 / 输出），属性面板显示。</summary>
+        public string SelectedTerminalsText
+        {
+            get
+            {
+                if (_selectedNode == null)
+                {
+                    return string.Empty;
+                }
+
+                return FlowCatalog.DescribeTerminals(_selectedNode.Type);
+            }
+        }
+
+        /// <summary>选中节点的工具组名称（属性面板显示它在工具树里的位置）。</summary>
+        public string SelectedGroupText
+        {
+            get
+            {
+                if (_selectedNode == null || _flow == null)
+                {
+                    return string.Empty;
+                }
+
+                return "工具组：" + _flow.GetGroupName(_selectedNode);
+            }
+        }
+
+        /// <summary>图像源节点“选择图像”：<paramref name="path"/> 为空表示撤消，回到工程配置的图像。
         /// 图像随工程保存（FlowNode.ImagePath），执行时优先使用。
         /// </summary>
         public void SetSourceImage(FlowNode node, string path)
@@ -342,6 +584,46 @@ namespace VisionDemo1.ViewModels
                 return string.IsNullOrWhiteSpace(projectImage)
                     ? "当前图像：未设置（请选择一张图像）"
                     : "当前图像：工程图像 " + Path.GetFileName(projectImage);
+            }
+        }
+
+        /// <summary>模板匹配节点“选择模板”：<paramref name="path"/> 为空表示撤消，执行时改用输入图像中央区域取模板。
+        /// 模板路径随工程保存（FlowNode.Texts[TemplatePath]）。
+        /// </summary>
+        public void SetTemplateImage(FlowNode node, string path)
+        {
+            if (node == null || node.Type != FlowNodeType.Pattern)
+            {
+                return;
+            }
+
+            node.SetText(FlowParamKeys.TemplatePath, string.IsNullOrWhiteSpace(path) ? string.Empty : path);
+            AfterNodeEdited(node);
+            OnPropertyChanged("SelectedTemplateText");
+
+            StatusText = string.IsNullOrWhiteSpace(node.GetText(FlowParamKeys.TemplatePath))
+                ? "模板匹配已改为使用输入图像中央区域取模板，点击“执行流程”生效。"
+                : "模板已选择：" + Path.GetFileName(node.GetText(FlowParamKeys.TemplatePath)) + "，点击“执行流程”生效。";
+        }
+
+        /// <summary>模板匹配节点当前使用的模板（供属性面板显示）。</summary>
+        public string SelectedTemplateText
+        {
+            get
+            {
+                if (_selectedNode == null || _selectedNode.Type != FlowNodeType.Pattern)
+                {
+                    return string.Empty;
+                }
+
+                string template = _selectedNode.GetText(FlowParamKeys.TemplatePath);
+                if (string.IsNullOrWhiteSpace(template))
+                {
+                    return "当前模板：自动取输入图像中央 30% 区域（未指定模板文件）";
+                }
+
+                return "当前模板：" + Path.GetFileName(template) +
+                    (File.Exists(template) ? string.Empty : "（文件不存在，执行时回落到中央区域）");
             }
         }
 
@@ -401,6 +683,15 @@ namespace VisionDemo1.ViewModels
             ClearAllImages();
             Steps.Clear();
 
+            // 换工程 = 换 Job：统计与输出值归零，避免把上一个工程的 PASS/FAIL 带过来
+            _jobService.ResetStatistics();
+            _jobReport = null;
+            JobOutputs.RaiseListChangedEvents = false;
+            JobOutputs.Clear();
+            JobOutputs.RaiseListChangedEvents = true;
+            JobOutputs.ResetBindings();
+            RefreshJobState();
+
             VisionProject project = _session.CurrentProject;
             if (project == null)
             {
@@ -418,6 +709,8 @@ namespace VisionDemo1.ViewModels
 
             // 旧工程可能是横向摆放：载入时统一成“从上到下”，不必手工点“纵向排列”
             project.Flow.NormalizeVerticalLayout();
+            // 补齐工具组与结果判定节点的规则（QuickBuild 工具树 / Job 判定）
+            project.Flow.NormalizeGroups();
 
             Flow = project.Flow;
             _selectedNode = null;
@@ -490,21 +783,38 @@ namespace VisionDemo1.ViewModels
         private void RefreshPreview()
         {
             Bitmap next = null;
+            string owner = "工程原图";
             if (_selectedNode != null)
             {
                 _stepImages.TryGetValue(_selectedNode.Id, out next);
-                if (next == null && _selectedNode.Type == FlowNodeType.ImageSource)
+                if (next != null)
+                {
+                    // 每个工具的分析图是它运行时单独缓存的那一张，只含本工具自己的标注
+                    owner = "工具 " + (_selectedNode.Title ?? FlowCatalog.GetTitle(_selectedNode.Type));
+                }
+                else if (_selectedNode.Type == FlowNodeType.ImageSource)
                 {
                     next = LoadNodeImage(_selectedNode.ImagePath);
+                    if (next != null)
+                    {
+                        owner = "图像源输入的图";
+                    }
                 }
             }
 
             if (next == null)
             {
                 next = _finalImage ?? _sourceImage;
+                owner = _finalImage != null ? "流程最后一步" : "工程原图";
             }
 
             PreviewImage = next;
+
+            if (!string.Equals(owner, _previewOwnerText, StringComparison.Ordinal))
+            {
+                _previewOwnerText = owner;
+                OnPropertyChanged("PreviewOwnerText");
+            }
 
             // 原图页签只在“输入图真的换了”时刷新，避免每次点选节点都复制一张图
             Bitmap sourceNow = SourcePreviewImage;
@@ -569,8 +879,14 @@ namespace VisionDemo1.ViewModels
             RunFlow(FlowRunScope.WholeProject);
         }
 
-        /// <summary>运行整个工程：从头到尾执行当前工程的全部启用节点。</summary>
+        /// <summary>运行整个工程：从头到尾执行当前工程的全部启用节点（也就是跑一次 Job）。</summary>
         public void RunWholeProject()
+        {
+            RunFlow(FlowRunScope.WholeProject);
+        }
+
+        /// <summary>运行一次 Job：与“运行整个工程”等价，但会登记 Job 判定与统计。</summary>
+        public void RunJob()
         {
             RunFlow(FlowRunScope.WholeProject);
         }
@@ -705,8 +1021,28 @@ namespace VisionDemo1.ViewModels
                 : scope == FlowRunScope.SelectedChain
                     ? "到选中节点的流程"
                     : "选中工具";
+
+            // 整工程运行 = 跑一次 Job：登记判定、累计 PASS/FAIL、刷新输出值列表
+            if (scope == FlowRunScope.WholeProject)
+            {
+                _jobReport = _jobService.Record(result, _session.CurrentProject);
+
+                JobOutputs.RaiseListChangedEvents = false;
+                JobOutputs.Clear();
+                foreach (JobValue value in _jobReport.Values)
+                {
+                    JobOutputs.Add(value);
+                }
+
+                JobOutputs.RaiseListChangedEvents = true;
+                JobOutputs.ResetBindings();
+
+                prefix = string.Format("整个工程（Job {0}）", _jobReport.VerdictText);
+                RefreshJobState();
+            }
+
             StatusText = string.Format("已运行{0}：{1}", prefix, result.Message);
-            _log.Info("流程执行（" + prefix + "）：" + result.Message);
+            _log.Info("流程执行（" + prefix + "）：" + result.Message + " ｜ " + (result.VerdictMessage ?? string.Empty));
             result.Dispose();
 
             OnPropertyChanged("SelectedStateText", "SelectedResultText", "SelectedFlowNeighbors");

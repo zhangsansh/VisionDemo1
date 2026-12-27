@@ -14,6 +14,9 @@ namespace VisionDemo1.Common
         public const string Records = "data.records";
         public const string Logs = "data.logs";
         public const string AlgorithmSetting = "setting.algorithm";
+
+        /// <summary>应用向导（Application Wizard）：分步生成一个可运行的视觉应用 / Job。</summary>
+        public const string Wizard = "app.wizard";
     }
 
     /// <summary>导航树节点定义。</summary>
@@ -57,6 +60,8 @@ namespace VisionDemo1.Common
                 "左：视觉工具箱 / 工具属性　中：流程画布（拖拽连线）　右：图像显示（右键菜单）"));
             vision.Children.Add(new PageNode(PageKeys.ImageAnalysis, "图像处理与测量", "预处理 / 二值化 / 边缘 / 轮廓尺寸测量"));
             vision.Children.Add(new PageNode(PageKeys.Charts, "分析图表", "灰度直方图、灰度投影曲线与评分趋势"));
+            vision.Children.Add(new PageNode(PageKeys.Wizard, "应用向导",
+                "分步生成视觉应用：图像源 → 工具与区域 → 参数 → 判定规则 → 输出 → 完成"));
             roots.Add(vision);
 
             PageNode data = new PageNode("menu.data", "数据管理", "检测记录与运行日志");

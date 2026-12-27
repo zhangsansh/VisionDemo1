@@ -15,6 +15,7 @@ namespace VisionDemo1.Models
             ModifyTime = DateTime.Now;
             Parameter = new AlgorithmParameter();
             Rois = new List<RoiRegion>();
+            Job = new JobSetting();
             Flow = VisionFlow.CreateDefault();
         }
 
@@ -46,6 +47,9 @@ namespace VisionDemo1.Models
         /// <summary>可视化视觉流程（节点 + 连线），随工程一起保存 / 导入。</summary>
         public VisionFlow Flow { get; set; }
 
+        /// <summary>Job 级配置（名称 / 运行模式 / 是否自动写检测记录），随工程保存。</summary>
+        public JobSetting Job { get; set; }
+
         /// <summary>深拷贝，编辑页在“取消/未保存”时可回滚。</summary>
         public VisionProject Clone()
         {
@@ -58,6 +62,7 @@ namespace VisionDemo1.Models
             copy.CreateTime = CreateTime;
             copy.ModifyTime = ModifyTime;
             copy.Parameter = Parameter == null ? new AlgorithmParameter() : Parameter.Clone();
+            copy.Job = Job == null ? new JobSetting() : Job.Clone();
             copy.Flow = Flow == null ? new VisionFlow() : Flow.Clone();
             copy.Rois = new List<RoiRegion>();
             if (Rois != null)

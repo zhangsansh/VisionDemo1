@@ -36,6 +36,7 @@ namespace VisionDemo1.Views
             BuildWorkbench();
             BindCommands();
             BuildHelpMenu();
+            BuildWizardEntry();
             BindViewModel();
 
             timerClock.Tick += (s, e) => tsslClock.Text = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
@@ -127,6 +128,37 @@ namespace VisionDemo1.Views
             {
                 MessageBox.Show(this, "打开帮助文档失败：" + ex.Message + "\r\n路径：" + path,
                     "使用帮助文档", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        #endregion
+
+        #region 应用向导入口（菜单 + 工具栏）
+
+        /// <summary>
+        /// 在“帮助”菜单与工具栏加上“应用向导…”入口（对照 VisionPro 的 Application Wizard）。
+        /// 入口用代码插入，避免改动会随设计器重新生成的 Designer 文件。
+        /// </summary>
+        private void BuildWizardEntry()
+        {
+            ToolStripMenuItem wizardItem = new ToolStripMenuItem("应用向导…");
+            wizardItem.Click += (s, e) => ShowPageDialog(PageKeys.Wizard);
+            tsmiHelp.DropDownItems.Add(new ToolStripSeparator());
+            tsmiHelp.DropDownItems.Add(wizardItem);
+
+            ToolStrip toolStrip = tsbAbout == null ? null : tsbAbout.Owner;
+            if (toolStrip != null)
+            {
+                ToolStripButton button = new ToolStripButton("应用向导")
+                {
+                    DisplayStyle = ToolStripItemDisplayStyle.Text,
+                    ToolTipText = "分步生成一个可运行的视觉应用（Application Wizard）"
+                };
+                button.Click += (s, e) => ShowPageDialog(PageKeys.Wizard);
+
+                int index = toolStrip.Items.IndexOf(tsbAbout);
+                toolStrip.Items.Insert(index, new ToolStripSeparator());
+                toolStrip.Items.Insert(index, button);
             }
         }
 
